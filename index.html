@@ -211,6 +211,7 @@ textarea.input{resize:vertical;min-height:60px}
     <div class="tab" onclick="switchTab('encargues')">Encargues</div>
     <div class="tab" onclick="switchTab('etiquetas')">Etiquetas</div>
     <div class="tab" onclick="switchTab('analisis')">Análisis</div>
+    <div class="tab" onclick="switchTab('simulador')">Simulador</div>
     <div class="tab" onclick="switchTab('config')">Config</div>
   </div>
 
@@ -425,6 +426,44 @@ textarea.input{resize:vertical;min-height:60px}
         </div>
       </div>
 
+      <!-- ═══════════ SIMULADOR ═══════════ -->
+      <div class="panel" id="panel-simulador">
+        <div class="alert alert-info">💡 Cargá un producto que estás evaluando comprar y te calculamos el margen usando la misma fórmula que tus ventas reales — así sabés si conviene antes de importarlo.</div>
+        <div class="etiquetas-layout">
+          <div class="card">
+            <div class="card-title">Producto a evaluar</div>
+            <div class="field full"><label>Producto</label><input class="input" id="sim-producto" oninput="renderSimPreview()" placeholder="Ej: Cargador inalámbrico 15W"></div>
+            <div class="field"><label>Proveedor (opcional)</label><input class="input" id="sim-proveedor" placeholder="Alibaba, contacto local..."></div>
+            <div class="field"><label>Costo estimado (UYU)</label><input class="input" type="number" id="sim-costo" oninput="renderSimPreview()"></div>
+            <div class="field"><label>Precio de venta pensado (UYU)</label><input class="input" type="number" id="sim-precio" oninput="renderSimPreview()"></div>
+            <div class="field"><label>% Comisión ML a usar</label><input class="input" type="number" id="sim-comision" oninput="renderSimPreview()"></div>
+            <div class="field"><label>Costo de envío (UYU)</label><input class="input" type="number" id="sim-envio" oninput="renderSimPreview()"></div>
+            <div class="field full"><label>Notas</label><input class="input" id="sim-notas" placeholder="Link del proveedor, cantidad mínima, etc."></div>
+            <div class="modal-actions" style="justify-content:flex-start;margin-top:16px">
+              <button class="btn btn-teal" onclick="guardarSimulador()">Guardar candidato</button>
+              <button class="btn btn-ghost" onclick="limpiarFormSimulador()">Limpiar</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">¿Conviene? <span class="mini">— vista previa en vivo</span></div>
+            <div class="preview-box" id="sim-preview" style="grid-template-columns:1fr">
+              <div id="sim-semaforo" style="font-size:1.4rem;font-weight:700;margin-bottom:6px">—</div>
+              <div>Margen vendiendo por MercadoLibre: <b id="sim-margen-ml">$0 (0%)</b></div>
+              <div>Margen vendiendo directo (Instagram/WhatsApp): <b id="sim-margen-directo">$0 (0%)</b></div>
+              <div class="mini" style="margin-top:8px">El margen directo no descuenta comisión, pero sí el costo de envío que cargaste arriba.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title" style="margin:0">Candidatos evaluados</div></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr>
+            <th>Producto</th><th>Proveedor</th><th class="num">Costo</th><th class="num">Precio</th><th class="num">Margen ML</th><th class="num">Margen directo</th><th></th><th></th>
+          </tr></thead><tbody id="tbl-simulador"></tbody></table></div>
+        </div>
+      </div>
+
       <!-- ═══════════ CONFIG ═══════════ -->
       <div class="panel" id="panel-config">
         <div class="card">
@@ -586,7 +625,7 @@ textarea.input{resize:vertical;min-height:60px}
 
 <script>
 /* ════════ ESTADO ════════ */
-let DATA = {stock:[], ventas:[], gastos:[], clientes:[], encargues:[], etiquetas:[], config:{}};
+let DATA = {stock:[], ventas:[], gastos:[], clientes:[], encargues:[], etiquetas:[], simulador:[], config:{}};
 let stockFiltro = 'todas', ventasFiltro = 'todos', gastosFiltro = 'todas', encarguesFiltro = 'activos';
 let stockSort = {key:'StockActual', dir:'asc'};
 let etiquetaFormato = 'a4';
@@ -626,7 +665,7 @@ async function refrescarDatos(btn){
   if(btn){btn.textContent='⏳'; btn.disabled=true;}
   try{
     const j = await apiCall('getData');
-    DATA = {stock:j.stock||[], ventas:j.ventas||[], gastos:j.gastos||[], clientes:j.clientes||[], encargues:j.encargues||[], etiquetas:j.etiquetas||[], config:j.config||{}};
+    DATA = {stock:j.stock||[], ventas:j.ventas||[], gastos:j.gastos||[], clientes:j.clientes||[], encargues:j.encargues||[], etiquetas:j.etiquetas||[], simulador:j.simulador||[], config:j.config||{}};
     setSyncBadge(true, 'Sincronizado · '+new Date().toLocaleTimeString('es-UY',{hour:'2-digit',minute:'2-digit'}));
     renderAll();
   }catch(e){
@@ -653,15 +692,16 @@ function todayISO(){ return new Date().toISOString().slice(0,10); }
 
 /* ════════ TABS ════════ */
 function switchTab(t){
-  document.querySelectorAll('.tab').forEach((el,i)=>el.classList.toggle('active', ['dashboard','stock','ventas','gastos','clientes','encargues','etiquetas','analisis','config'][i]===t));
+  document.querySelectorAll('.tab').forEach((el,i)=>el.classList.toggle('active', ['dashboard','stock','ventas','gastos','clientes','encargues','etiquetas','analisis','simulador','config'][i]===t));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   document.getElementById('panel-'+t).classList.add('active');
   if(t==='config') cargarConfigForm();
+  if(t==='simulador') precargarDefaultsSimulador();
 }
 
 /* ════════ RENDER GENERAL ════════ */
 function renderAll(){
-  renderDashboard(); renderStock(); renderVentas(); renderGastos(); renderClientes(); renderEncargues(); renderEtiquetas(); renderAnalisis(); llenarDatalists();
+  renderDashboard(); renderStock(); renderVentas(); renderGastos(); renderClientes(); renderEncargues(); renderEtiquetas(); renderAnalisis(); renderSimulador(); llenarDatalists();
 }
 
 function llenarDatalists(){
@@ -1333,6 +1373,90 @@ function renderAnalisis(){
       <div class="rank-value">${money(d.ingresos)} <span class="mini">(marg. ${pct(pctMes)})</span></div>
     </div>`;
   }).join('') : '<div class="mini">Sin datos suficientes todavía.</div>';
+}
+
+/* ════════ SIMULADOR ════════ */
+function precargarDefaultsSimulador(){
+  const comisionEl = document.getElementById('sim-comision');
+  const envioEl = document.getElementById('sim-envio');
+  if(comisionEl.value===''){ comisionEl.value = (Number(DATA.config.comisionClasica)||0)*100; }
+  if(envioEl.value===''){ envioEl.value = DATA.config.costoEnvioML||0; }
+  renderSimPreview();
+}
+function calcularSimulacion(costo, precio, comisionPct, envio){
+  const margenML = precio - precio*(comisionPct/100) - envio - costo;
+  const pctML = precio ? (margenML/precio*100) : 0;
+  const margenDirecto = precio - envio - costo;
+  const pctDirecto = precio ? (margenDirecto/precio*100) : 0;
+  return {margenML, pctML, margenDirecto, pctDirecto};
+}
+function semaforo_(pct){
+  if(pct < 5) return '🔴 No conviene';
+  if(pct < 20) return '🟡 Ajustado';
+  return '🟢 Conviene';
+}
+function renderSimPreview(){
+  const costo = Number(document.getElementById('sim-costo').value)||0;
+  const precio = Number(document.getElementById('sim-precio').value)||0;
+  const comisionPct = Number(document.getElementById('sim-comision').value)||0;
+  const envio = Number(document.getElementById('sim-envio').value)||0;
+  const r = calcularSimulacion(costo, precio, comisionPct, envio);
+  document.getElementById('sim-semaforo').textContent = precio ? semaforo_(r.pctML) : '—';
+  document.getElementById('sim-margen-ml').textContent = money(r.margenML)+' ('+pct(r.pctML)+')';
+  document.getElementById('sim-margen-directo').textContent = money(r.margenDirecto)+' ('+pct(r.pctDirecto)+')';
+}
+function limpiarFormSimulador(){
+  ['sim-producto','sim-proveedor','sim-costo','sim-precio','sim-notas'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('sim-comision').value = (Number(DATA.config.comisionClasica)||0)*100;
+  document.getElementById('sim-envio').value = DATA.config.costoEnvioML||0;
+  renderSimPreview();
+}
+async function guardarSimulador(){
+  const d = {
+    Fecha: todayISO(),
+    Producto: document.getElementById('sim-producto').value.trim(),
+    Proveedor: document.getElementById('sim-proveedor').value.trim(),
+    Costo: Number(document.getElementById('sim-costo').value)||0,
+    PrecioVenta: Number(document.getElementById('sim-precio').value)||0,
+    ComisionPct: Number(document.getElementById('sim-comision').value)||0,
+    CostoEnvio: Number(document.getElementById('sim-envio').value)||0,
+    Notas: document.getElementById('sim-notas').value.trim()
+  };
+  if(!d.Producto || !d.PrecioVenta){ toast('Completá al menos el producto y el precio de venta', true); return; }
+  try{ await apiCall('addSimulador', {data:d}); toast('Candidato guardado'); limpiarFormSimulador(); await refrescarDatos(); }
+  catch(e){ toast(e.message, true); }
+}
+function renderSimulador(){
+  const rows = [...DATA.simulador].sort((a,b)=>new Date(b.Fecha)-new Date(a.Fecha));
+  document.getElementById('tbl-simulador').innerHTML = rows.length ? rows.map(s=>{
+    const r = calcularSimulacion(Number(s.Costo)||0, Number(s.PrecioVenta)||0, Number(s.ComisionPct)||0, Number(s.CostoEnvio)||0);
+    return `<tr>
+      <td>${esc(s.Producto)}</td><td>${esc(s.Proveedor)||'—'}</td>
+      <td class="num">${money(s.Costo)}</td><td class="num">${money(s.PrecioVenta)}</td>
+      <td class="num">${money(r.margenML)} <span class="mini">(${pct(r.pctML)})</span></td>
+      <td class="num">${money(r.margenDirecto)} <span class="mini">(${pct(r.pctDirecto)})</span></td>
+      <td>${semaforo_(r.pctML)}</td>
+      <td class="actions-cell">
+        <button class="icon-btn" title="Pasar a Stock" onclick="pasarSimuladorAStock(${s._row})">📦</button>
+        <button class="icon-btn" title="Eliminar" onclick="eliminarSimulador(${s._row})">🗑️</button>
+      </td></tr>`;
+  }).join('') : '<tr class="empty-row"><td colspan="8">Todavía no evaluaste ningún producto.</td></tr>';
+}
+async function eliminarSimulador(row){
+  if(!confirm('¿Eliminar este candidato?')) return;
+  try{ await apiCall('deleteSimulador', {row}); toast('Candidato eliminado'); await refrescarDatos(); }
+  catch(e){ toast(e.message, true); }
+}
+function pasarSimuladorAStock(row){
+  const s = DATA.simulador.find(x=>x._row===row);
+  if(!s) return;
+  switchTab('stock');
+  abrirModalStock();
+  document.getElementById('stock-producto').value = s.Producto||'';
+  document.getElementById('stock-proveedor').value = s.Proveedor||'';
+  document.getElementById('stock-costo').value = s.Costo||'';
+  document.getElementById('stock-precio').value = s.PrecioVenta||'';
+  toast('Completá el código y el stock inicial para guardarlo');
 }
 
 /* ════════ CONFIG ════════ */
